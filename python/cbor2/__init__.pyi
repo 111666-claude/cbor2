@@ -131,6 +131,7 @@ class CBORDecoder:
         allow_indefinite: bool = ...,
         allow_duplicate_keys: bool = ...,
         strict_hashable_types: bool = ...,
+        mutable_tags: bool = ...,
     ) -> Self: ...
 
     # Properties
@@ -144,7 +145,9 @@ class CBORDecoder:
     def allow_duplicate_keys(self) -> bool: ...
     @property
     def strict_hashable_types(self) -> bool: ...
-    def decode(self, *, immutable: bool = ...) -> Any: ...
+    @property
+    def mutable_tags(self) -> bool: ...
+    def decode(self, *, immutable: bool = ..., mutable_tags: bool = ...) -> Any: ...
     def read(self, amount: int, /) -> bytes: ...
 
 class CBORError(Exception): ...
@@ -225,6 +228,7 @@ def load(
     allow_duplicate_keys: bool = ...,
     strict_hashable_types: bool = ...,
     immutable: bool = ...,
+    mutable_tags: bool = ...,
 ) -> Any: ...
 def loads(
     data: Buffer,
@@ -239,6 +243,7 @@ def loads(
     allow_duplicate_keys: bool = ...,
     strict_hashable_types: bool = ...,
     immutable: bool = ...,
+    mutable_tags: bool = ...,
 ) -> Any: ...
 def shareable_encoder(
     wraps: Callable[[CBOREncoder, _T], None], /

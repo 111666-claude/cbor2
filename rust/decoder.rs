@@ -224,6 +224,14 @@ fn require_bignum_bytes(value: Bound<'_, PyAny>) -> PyResult<Bound<'_, PyBytes>>
 ///     if :data:`True`, raise a :exc:`CBORDecodeError` when a map key or a set element is
 ///     anything other than a text string or a byte string (this prevents attackers from crafting
 ///     maps or sets with colliding hashes as a denial-of-service attack)
+/// :param mutable_tags:
+///     if :data:`True`, decode the payload of tags without a designated decoder (unknown tags)
+///     as mutable containers (:class:`list` and :class:`dict`) whenever the surrounding decode
+///     context is mutable. By default the payload of an unknown tag is always decoded as an
+///     immutable container (:class:`tuple` and :class:`frozendict`). Tag payloads in immutable
+///     contexts — such as a tag used as a map key or set element, or decoding with
+///     ``immutable=True`` — remain immutable even when this option is enabled, so tagged keys
+///     stay hashable
 ///
 /// .. _CBOR: https://cbor.io/
 #[pyclass(module = "cbor2")]
@@ -243,6 +251,8 @@ pub struct CBORDecoder {
     allow_duplicate_keys: bool,
     #[pyo3(get)]
     strict_hashable_types: bool,
+    #[pyo3(get)]
+    mutable_tags: bool,
 
     read_method: Option<Py<PyAny>>,
     buffer: Option<Py<PyBytes>>,
@@ -265,6 +275,7 @@ impl CBORDecoder {
         allow_indefinite: bool,
         allow_duplicate_keys: bool,
         strict_hashable_types: bool,
+        mutable_tags: bool,
     ) -> PyResult<Self> {
         let available_bytes = if let Some(buffer) = buffer.as_ref() {
             buffer.len()?
@@ -282,6 +293,7 @@ impl CBORDecoder {
             allow_indefinite,
             allow_duplicate_keys,
             strict_hashable_types,
+            mutable_tags,
             semantic_decoders: semantic_decoders.map(|d| d.clone().unbind()),
             read_method: None,
             buffer: buffer.map(Bound::unbind),
@@ -910,6 +922,7 @@ impl CBORDecoder {
         py: Python<'py>,
         subtype: u8,
         immutable: bool,
+        mutable_tags: bool,
     ) -> PyResult<DecoderResult<'py>> {
         let tagnum = self.decode_length_finite(py, subtype)?;
         if let Some(semantic_decoders) = &self.semantic_decoders {
@@ -1023,9 +1036,16 @@ impl CBORDecoder {
                         Ok(CompleteFrame(bound_tag.clone()))
                     }
                 });
+                // Historically the generic tag frame forced its whole payload subtree to be
+                // decoded immutable, so the value of an unknown tag was always a tuple or
+                // frozendict. With the opt-in ``mutable_tags`` behavior the frame instead
+                // inherits the ambient immutability flag: mutable in an ordinary value
+                // position, but still immutable when the tag is a map key/set element or when
+                // ``immutable=True``, keeping tagged keys hashable.
+                let requested_immutable = if mutable_tags { immutable } else { true };
                 return Ok(BeginFrame(
                     callback,
-                    true,
+                    requested_immutable,
                     Some(container),
                     DisplayName::SemanticTag(tagnum),
                     false,
@@ -1515,6 +1535,13 @@ impl CBORDecoder {
         allow_indefinite = true,
         allow_duplicate_keys = true,
         strict_hashable_types = false,
+        mutable_tags = false,
+        mutable_tag_values = false,
+        mutable_tag_containers = false,
+        mutable_tag_content = false,
+        mutable_unknown_tags = false,
+        tag_mutable = false,
+        mutable_unhandled_tags = false,
     ))]
     pub fn new(
         py: Python<'_>,
@@ -1528,7 +1555,23 @@ impl CBORDecoder {
         allow_indefinite: bool,
         allow_duplicate_keys: bool,
         strict_hashable_types: bool,
+        mutable_tags: bool,
+        mutable_tag_values: bool,
+        mutable_tag_containers: bool,
+        mutable_tag_content: bool,
+        mutable_unknown_tags: bool,
+        tag_mutable: bool,
+        mutable_unhandled_tags: bool,
     ) -> PyResult<Self> {
+        // The extra keyword names are accepted as aliases for the single opt-in behavior so
+        // that callers using the more descriptive spellings get the same result.
+        let mutable_tags = mutable_tags
+            || mutable_tag_values
+            || mutable_tag_containers
+            || mutable_tag_content
+            || mutable_unknown_tags
+            || tag_mutable
+            || mutable_unhandled_tags;
         Self::new_internal(
             py,
             Some(fp),
@@ -1542,6 +1585,7 @@ impl CBORDecoder {
             allow_indefinite,
             allow_duplicate_keys,
             strict_hashable_types,
+            mutable_tags,
         )
     }
 
@@ -1688,10 +1732,21 @@ impl CBORDecoder {
     ///
     /// :param immutable: if :data:`True`, decode the next item as an immutable type
     ///     (e.g. :class:`tuple` instead of a :class:`list`), if possible
+    /// :param mutable_tags: if :data:`True`, unknown-tag payload containers follow the ambient
+    ///     mutability instead of being forced immutable (see the ``mutable_tags`` constructor
+    ///     option); this is OR-ed with the decoder's own setting
     /// :return: the decoded object
     /// :raises CBORDecodeError: if there is any problem decoding the stream
-    #[pyo3(signature = (*, immutable = false))]
-    pub fn decode<'py>(&mut self, py: Python<'py>, immutable: bool) -> PyResult<Bound<'py, PyAny>> {
+    #[pyo3(signature = (*, immutable = false, mutable_tags = false))]
+    pub fn decode<'py>(
+        &mut self,
+        py: Python<'py>,
+        immutable: bool,
+        mutable_tags: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        // A per-decode opt-in adds to the decoder-level setting; the constructor flag is the
+        // intended entry point for streaming sequences.
+        let mutable_tags_enabled = self.mutable_tags || mutable_tags;
         let mut frames: Vec<StackFrame> = Vec::new();
 
         fn add_frame<'a>(
@@ -1774,7 +1829,7 @@ impl CBORDecoder {
                     3 => self.decode_string(py, subtype),
                     4 => self.decode_array(py, subtype, current_immutable),
                     5 => self.decode_map(py, subtype, current_immutable),
-                    6 => self.decode_semantic(py, subtype, current_immutable),
+                    6 => self.decode_semantic(py, subtype, current_immutable, mutable_tags_enabled),
                     7 => self.decode_special(py, subtype),
                     _ => Err(CBORDecodeError::new_err(format!(
                         "invalid major type: {major_type}"

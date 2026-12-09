@@ -7,6 +7,12 @@ This library adheres to `Semantic Versioning 2.0 <http://semver.org/>`_.
 
 **UNRELEASED**
 
+- Added the ``mutable_tags`` parameter to :class:`CBORDecoder`, :func:`load` and :func:`loads`,
+  allowing the maps and arrays inside tags without a designated decoder (unknown tags) to be
+  decoded as mutable :class:`dict` and :class:`list` containers so they can be modified and
+  re-encoded. The default remains the existing immutable behavior; tagged containers used as
+  map keys or set elements and decoding with ``immutable=True`` still produce immutable
+  containers
 - Fixed the decoder accepting a non-integer numerator or denominator in a rational number (tag 30)
   (`#379 <https://github.com/agronholm/cbor2/pull/379>`_; PR by @amirulian)
 

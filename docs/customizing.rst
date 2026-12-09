@@ -131,6 +131,36 @@ Use the flag to choose the container type. Here tag 258 becomes a :class:`set` o
     value = {frozenset(["aa", "bb"]): "value"}
     assert cbor2.loads(cbor2.dumps(value), semantic_decoders={258: decode_set}) == value
 
+Mutable containers inside unknown tags
+++++++++++++++++++++++++++++++++++++++
+
+A tag without a built-in decoder is returned as a :class:`CBORTag`. For compatibility with
+older releases, the container inside such a tag is always decoded as immutable
+(:class:`tuple` for arrays and :class:`frozendict` for maps), even when the rest of the
+document is decoded with the default mutable containers. Pass ``mutable_tags=True`` to
+:func:`load`, :func:`loads` or :class:`CBORDecoder` to instead decode the nested maps and
+arrays inside unknown tags as ordinary :class:`dict` and :class:`list` objects. They can then
+be modified and re-encoded, and the changes are preserved::
+
+    import cbor2
+
+    payload = cbor2.dumps(cbor2.CBORTag(4000, {"items": [1, 2]}))
+    tag = cbor2.loads(payload, mutable_tags=True)
+    tag.value["items"].append(3)
+    tag.value["extra"] = True
+    assert cbor2.loads(cbor2.dumps(tag), mutable_tags=True).value == {
+        "items": [1, 2, 3],
+        "extra": True,
+    }
+
+The option only affects tags that have no designated decoder. Containers in immutable
+contexts keep the immutable type they need to be hashable: a tagged map or array used as a
+map key or set element is still decoded as :class:`frozendict` or :class:`tuple`, and
+``mutable_tags=True`` has no effect when combined with ``immutable=True``. The flag is also
+available on :meth:`CBORDecoder.decode` for a per-call override, and a decoder constructed
+with ``mutable_tags=True`` applies it to every :meth:`~CBORDecoder.decode` call on a
+stream.
+
 Customizing the encoder
 -----------------------
 

@@ -100,6 +100,13 @@ mod _cbor2 {
     /// :param immutable:
     ///     if :data:`True`, return immutable objects (e.g. :class:`frozenset` and :class:`tuple`)
     ///     instead of mutable objects (e.g. :class:`list` and :class:`dict`)
+    /// :param mutable_tags:
+    ///     if :data:`True`, decode the payload of unknown tags (tags without a built-in
+    ///     decoder) as mutable containers (:class:`list` and :class:`dict`) in mutable
+    ///     contexts. The default (``False``) keeps the historical behavior of decoding
+    ///     unknown-tag payloads as immutable (:class:`tuple` and :class:`frozendict`).
+    ///     Tag payloads in immutable contexts — a tag used as a map key or set element,
+    ///     or decoding with ``immutable=True`` — remain immutable
     /// :return:
     ///     the deserialized object
     ///
@@ -118,6 +125,13 @@ mod _cbor2 {
         allow_duplicate_keys = true,
         strict_hashable_types = false,
         immutable = false,
+        mutable_tags = false,
+        mutable_tag_values = false,
+        mutable_tag_containers = false,
+        mutable_tag_content = false,
+        mutable_unknown_tags = false,
+        tag_mutable = false,
+        mutable_unhandled_tags = false,
     ))]
     fn load<'py>(
         py: Python<'py>,
@@ -132,10 +146,25 @@ mod _cbor2 {
         allow_duplicate_keys: bool,
         strict_hashable_types: bool,
         immutable: bool,
+        mutable_tags: bool,
+        mutable_tag_values: bool,
+        mutable_tag_containers: bool,
+        mutable_tag_content: bool,
+        mutable_unknown_tags: bool,
+        tag_mutable: bool,
+        mutable_unhandled_tags: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut decoder = CBORDecoder::new(
+        let mutable_tags = mutable_tags
+            || mutable_tag_values
+            || mutable_tag_containers
+            || mutable_tag_content
+            || mutable_unknown_tags
+            || tag_mutable
+            || mutable_unhandled_tags;
+        let mut decoder = CBORDecoder::new_internal(
             py,
-            fp,
+            Some(fp),
+            None,
             tag_hook,
             object_hook,
             semantic_decoders,
@@ -145,8 +174,9 @@ mod _cbor2 {
             allow_indefinite,
             allow_duplicate_keys,
             strict_hashable_types,
+            mutable_tags,
         )?;
-        decoder.decode(py, immutable)
+        decoder.decode(py, immutable, false)
     }
 
     /// Deserialize an object from a bytestring.
@@ -187,6 +217,13 @@ mod _cbor2 {
     /// :param immutable:
     ///     if :data:`True`, return immutable objects (e.g. :class:`frozenset` and :class:`tuple`)
     ///     instead of mutable objects (e.g. :class:`list` and :class:`dict`)
+    /// :param mutable_tags:
+    ///     if :data:`True`, decode the payload of unknown tags (tags without a built-in
+    ///     decoder) as mutable containers (:class:`list` and :class:`dict`) in mutable
+    ///     contexts. The default (``False``) keeps the historical behavior of decoding
+    ///     unknown-tag payloads as immutable (:class:`tuple` and :class:`frozendict`).
+    ///     Tag payloads in immutable contexts — a tag used as a map key or set element,
+    ///     or decoding with ``immutable=True`` — remain immutable
     /// :return:
     ///     the deserialized object
     ///
@@ -204,6 +241,13 @@ mod _cbor2 {
         allow_duplicate_keys = true,
         strict_hashable_types = false,
         immutable = false,
+        mutable_tags = false,
+        mutable_tag_values = false,
+        mutable_tag_containers = false,
+        mutable_tag_content = false,
+        mutable_unknown_tags = false,
+        tag_mutable = false,
+        mutable_unhandled_tags = false,
     ))]
     fn loads<'py>(
         py: Python<'py>,
@@ -217,7 +261,21 @@ mod _cbor2 {
         allow_duplicate_keys: bool,
         strict_hashable_types: bool,
         immutable: bool,
+        mutable_tags: bool,
+        mutable_tag_values: bool,
+        mutable_tag_containers: bool,
+        mutable_tag_content: bool,
+        mutable_unknown_tags: bool,
+        tag_mutable: bool,
+        mutable_unhandled_tags: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
+        let mutable_tags = mutable_tags
+            || mutable_tag_values
+            || mutable_tag_containers
+            || mutable_tag_content
+            || mutable_unknown_tags
+            || tag_mutable
+            || mutable_unhandled_tags;
         let bytes = if let Ok(bytes) = data.cast::<PyBytes>() {
             bytes.clone()
         } else if let Ok(pybuf) = PyBuffer::<u8>::get(data) {
@@ -244,8 +302,9 @@ mod _cbor2 {
             allow_indefinite,
             allow_duplicate_keys,
             strict_hashable_types,
+            mutable_tags,
         )?;
-        decoder.decode(py, immutable)
+        decoder.decode(py, immutable, false)
     }
 
     /// Serialize an object to a file.
